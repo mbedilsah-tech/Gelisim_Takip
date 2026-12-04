@@ -20,6 +20,10 @@ cp android-setup/java/*.java "$JDIR/"
 # 4) Ana ekran widget'ı
 RECV='        <receiver android:name=".GelisimWidget" android:exported="false" android:label="Gelişim Takip (4×2)">\n            <intent-filter>\n                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />\n            </intent-filter>\n            <meta-data android:name="android.appwidget.provider" android:resource="@xml/gelisim_widget_info" />\n        </receiver>\n        <receiver android:name=".GelisimWidgetCompact" android:exported="false" android:label="Gelişim Takip · Kompakt (4×1)">\n            <intent-filter>\n                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />\n            </intent-filter>\n            <meta-data android:name="android.appwidget.provider" android:resource="@xml/gelisim_widget_compact_info" />\n        </receiver>\n        <receiver android:name=".GelisimWidgetMini" android:exported="false" android:label="Gelişim Takip · Mini (3×1)">\n            <intent-filter>\n                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />\n            </intent-filter>\n            <meta-data android:name="android.appwidget.provider" android:resource="@xml/gelisim_widget_mini_info" />\n        </receiver>\n'
 sed -i "s#</application>#${RECV}    </application>#" "$MAN"
+# Hatırlatıcı: "Kıldım" düğmesi (uygulamayı açmadan) ve yeniden başlatmada geri kurma
+REM='        <receiver android:name=".ReminderReceiver" android:exported="false" />\n        <receiver android:name=".BootReceiver" android:exported="true">\n            <intent-filter>\n                <action android:name="android.intent.action.BOOT_COMPLETED" />\n                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />\n            </intent-filter>\n        </receiver>\n'
+sed -i "s#</application>#${REM}    </application>#" "$MAN"
+echo "--- Hatırlatıcı:"; grep -n "Receiver" "$MAN"
 echo "--- Widget:"; grep -n "GelisimWidget" "$MAN"
 
 # 5) Sabit imza: her derleme repodaki aynı anahtarla imzalanır, yeni sürüm eskisinin üzerine kurulur.

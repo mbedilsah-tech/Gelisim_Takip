@@ -299,10 +299,19 @@ const prayerCount = key => { const d = state.days[key]; return d ? d.p.filter(Bo
 const starCount = key => { const d = state.days[key]; return d && d.h ? Object.values(d.h).filter(Boolean).length : 0; };
 const starsText = n => n <= 0 ? '' : n <= 5 ? '★'.repeat(n) : `★×${n}`;
 
-function setItem(key, kind, id, value) {
+// İşaretleme: namazlarda ne zaman ve nereden işaretlendiği de kaydedilir (analiz için)
+//   d.pt[i] = işaretlenme zamanı (ms), d.ps[i] = kaynak: 'app' | 'widget' | 'bildirim'
+function setItem(key, kind, id, value, meta) {
   const d = getDay(key, true);
-  if (kind === 'p') d.p[Number(id)] = value ? 1 : 0;
-  else { if (value) d.h[id] = 1; else delete d.h[id]; }
+  if (kind === 'p') {
+    const i = Number(id);
+    const was = !!d.p[i];
+    d.p[i] = value ? 1 : 0;
+    if (!Array.isArray(d.pt)) d.pt = [0, 0, 0, 0, 0];
+    if (!Array.isArray(d.ps)) d.ps = ['', '', '', '', ''];
+    if (value && !was) { d.pt[i] = (meta && meta.at) || Date.now(); d.ps[i] = (meta && meta.src) || 'app'; }
+    if (!value) { d.pt[i] = 0; d.ps[i] = ''; }
+  } else { if (value) d.h[id] = 1; else delete d.h[id]; }
 }
 
 function toggleItem(key, kind, id) {
@@ -613,8 +622,13 @@ function renderSettings() {
         ${Native.LN ? '<button class="pill-btn" data-act="test-closed">⏱️ Kapalıyken test (1 dk)</button>' : ''}
       </div>
       <p class="hint" style="margin:0">${Native.LN
-        ? 'Bildirimler uygulama kapalıyken de gelir; her açılışta önümüzdeki 7 gün kurulur. “Kıldın mı?” bildirimindeki “Kıldım ✅” düğmesi namazı işaretler. Kıldığın namaz için soru gelmez.'
+        ? 'Bildirimler uygulama kapalıyken de gelir; her açılışta önümüzdeki 7 gün kurulur. “Kıldın mı?” bildirimindeki “Kıldım ✅” düğmesi uygulamayı açmadan namazı işaretler. Kıldığın namaz için soru gelmez.'
         : 'Bildirimler uygulama açıkken ya da arka planda açık dururken gelir. Kapalıyken bildirim için Android uygulamasını kullan.'}</p>
+      <hr class="sep">
+      <div class="form-row">
+        <button class="pill-btn" data-act="open-analysis">📊 Detaylı analiz</button>
+      </div>
+      <p class="hint" style="margin:0">Kaçırılan namazlar, vakit çıkmasına kaç dk kala kılındığı ve aylık grafikler.</p>
       <hr class="sep">
       <div class="form-row">
         <button class="pill-btn" data-act="open-backup">📋 Yedek al</button>
@@ -675,6 +689,262 @@ function pnCardHTML(i) {
         <select class="field" data-pn="${i}" data-pf="late">${ph}${opt(PRE_MINS, pn.late, v => v ? `${all ? 'Vaktin çıkmasına' : PRAYER_END[i].label} ${v} dk kala` : 'Kapalı')}</select></div>
       ${preview}
     </div>`;
+}
+
+/* ---------- Detaylı analiz (ayrı ekran) ----------
+   Her namaz için: vaktinde kılındı mı (işaretlenme zamanı vakit penceresinde mi), vakit çıkmasına
+   kaç dk kala / ezandan kaç dk sonra kılındı, kaçırıldı mı. Takip, ilk işaretlenen günden başlar. */
+const SRC_LABEL = { app: 'Uygulama', widget: 'Widget', bildirim: 'Bildirim' };
+
+function prayerWindow(date, i, t) {
+  t = t || Times.get(date);
+  const start = atTime(date, t[PRAYERS[i].t]);
+  const e = PRAYER_END[i];
+  const endDate = e.nextDay ? addDays(date, 1) : date;
+  const end = atTime(endDate, (e.nextDay ? Times.get(endDate) : t)[e.t]);
+  return { start, end };
+}
+
+function trackStartKey() {
+  let first = null;
+  for (const [k, d] of Object.entries(state.days)) {
+    if (d && Array.isArray(d.p) && d.p.some(Boolean) && (!first || k < first)) first = k;
+  }
+  return first;
+}
+
+// Bir namazın durumu: ontime | late | unknown | missed | open | untracked
+function prayerStatus(key, i, now, startKey) {
+  if (!startKey || key < startKey) return { st: 'untracked' };
+  const date = parseKey(key);
+  const w = prayerWindow(date, i);
+  const d = state.days[key];
+  if (d && d.p[i]) {
+    const at = d.pt && d.pt[i];
+    const src = (d.ps && d.ps[i]) || '';
+    if (!at || at < w.start.getTime()) return { st: 'unknown', w, src };
+    if (at <= w.end.getTime()) {
+      return { st: 'ontime', w, at, src, left: Math.round((w.end - at) / 60000), after: Math.round((at - w.start) / 60000) };
+    }
+    return { st: 'late', w, at, src, lateBy: Math.round((at - w.end) / 60000) };
+  }
+  if (w.end < now) return { st: 'missed', w };
+  return { st: 'open', w };
+}
+
+function analyzeRange(fromDate, toDate, now, startKey) {
+  const r = { done: 0, missed: 0, ontime: 0, late: 0, unknown: 0, leftSum: 0, leftN: 0,
+    perPrayer: PRAYERS.map(() => ({ missed: 0, done: 0, leftSum: 0, leftN: 0 })), days: [] };
+  for (let d = new Date(fromDate); d <= toDate; d = addDays(d, 1)) {
+    const key = keyOf(d);
+    const day = { key, leftSum: 0, leftN: 0, missed: 0, done: 0 };
+    for (let i = 0; i < 5; i++) {
+      const s = prayerStatus(key, i, now, startKey);
+      const pp = r.perPrayer[i];
+      if (s.st === 'missed') { r.missed++; pp.missed++; day.missed++; }
+      if (s.st === 'ontime' || s.st === 'late' || s.st === 'unknown') { r.done++; pp.done++; day.done++; }
+      if (s.st === 'ontime') { r.ontime++; r.leftSum += s.left; r.leftN++; pp.leftSum += s.left; pp.leftN++; day.leftSum += s.left; day.leftN++; }
+      if (s.st === 'late') r.late++;
+      if (s.st === 'unknown') r.unknown++;
+    }
+    r.days.push(day);
+  }
+  return r;
+}
+
+const fmtMin = m => {
+  if (m === null || m === undefined || isNaN(m)) return '—';
+  m = Math.round(m);
+  return m >= 60 ? `${Math.floor(m / 60)} sa ${m % 60} dk` : `${m} dk`;
+};
+
+// Tek serili çubuk grafik (SVG). values: sayı ya da null (veri yok)
+function barChartSVG(labels, values, opts) {
+  const W = chartW(), H = 200, padL = opts.minutes ? 46 : 30, padR = 6, padT = 14, padB = 28;
+  const max = Math.max(1, ...values.filter(v => v !== null));
+  const nice = axisMax(max, opts);
+  const n = labels.length;
+  const slot = (W - padL - padR) / n;
+  const bw = Math.min(46, slot * 0.62);
+  const y = v => padT + (H - padT - padB) * (1 - v / nice);
+  let g = '';
+  for (let k = 0; k <= 4; k++) {
+    const v = nice * k / 4, yy = y(v);
+    g += `<line x1="${padL}" x2="${W - padR}" y1="${yy}" y2="${yy}" class="ch-grid"/>`;
+    g += `<text x="${padL - 6}" y="${yy + 4}" class="ch-ax" text-anchor="end">${opts.minutes ? minAxis(v) : Math.round(v)}</text>`;
+  }
+  let bars = '', xl = '';
+  labels.forEach((lab, idx) => {
+    const cx = padL + slot * idx + slot / 2;
+    const v = values[idx];
+    if (v !== null && v > 0) {
+      const top = y(v), bot = y(0), x = cx - bw / 2, r = Math.min(4, (bot - top) / 2);
+      bars += `<path d="M${x},${bot} V${top + r} Q${x},${top} ${x + r},${top} H${x + bw - r} Q${x + bw},${top} ${x + bw},${top + r} V${bot} Z" class="ch-bar"/>`;
+    }
+    const tip = `${opts.tipLabel ? opts.tipLabel(idx) : lab}: ${v === null ? 'veri yok' : opts.fmt(v)}`;
+    bars += `<rect x="${cx - slot / 2}" y="${padT}" width="${slot}" height="${H - padT - padB}" class="ch-hit" data-tip="${esc(tip)}"/>`;
+    if (!opts.labelEvery || idx % opts.labelEvery === 0) xl += `<text x="${cx}" y="${H - 10}" class="ch-ax" text-anchor="middle">${esc(lab)}</text>`;
+  });
+  return `<svg viewBox="0 0 ${W} ${H}" class="chart-svg" role="img" aria-label="${esc(opts.title)}">${g}<line x1="${padL}" x2="${W - padR}" y1="${y(0)}" y2="${y(0)}" class="ch-base"/>${bars}${xl}</svg>`;
+}
+
+// Tek serili çizgi grafik; null değerlerde çizgi kesilir
+function lineChartSVG(labels, values, opts) {
+  const W = chartW(), H = 200, padL = 46, padR = 10, padT = 14, padB = 28;
+  const vals = values.filter(v => v !== null);
+  const nice = axisMax(Math.max(1, ...vals), opts);
+  const n = labels.length;
+  const x = idx => padL + (W - padL - padR) * (n === 1 ? 0.5 : idx / (n - 1));
+  const y = v => padT + (H - padT - padB) * (1 - v / nice);
+  let g = '';
+  for (let k = 0; k <= 4; k++) {
+    const v = nice * k / 4, yy = y(v);
+    g += `<line x1="${padL}" x2="${W - padR}" y1="${yy}" y2="${yy}" class="ch-grid"/>`;
+    g += `<text x="${padL - 6}" y="${yy + 4}" class="ch-ax" text-anchor="end">${opts.minutes ? minAxis(v) : Math.round(v)}</text>`;
+  }
+  let path = '', pen = false, dots = '', hits = '', xl = '';
+  values.forEach((v, idx) => {
+    if (v === null) { pen = false; } else {
+      path += `${pen ? 'L' : 'M'}${x(idx).toFixed(1)},${y(v).toFixed(1)} `;
+      pen = true;
+      dots += `<circle cx="${x(idx)}" cy="${y(v)}" r="4" class="ch-dot"/>`;
+    }
+    const slot = (W - padL - padR) / Math.max(1, n - 1);
+    hits += `<rect x="${x(idx) - slot / 2}" y="${padT}" width="${slot}" height="${H - padT - padB}" class="ch-hit" data-tip="${esc(`${opts.tipLabel(idx)}: ${v === null ? 'veri yok' : opts.fmt(v)}`)}"/>`;
+    if (idx % (opts.labelEvery || 1) === 0) xl += `<text x="${x(idx)}" y="${H - 10}" class="ch-ax" text-anchor="middle">${esc(labels[idx])}</text>`;
+  });
+  return `<svg viewBox="0 0 ${W} ${H}" class="chart-svg" role="img" aria-label="${esc(opts.title)}">${g}<line x1="${padL}" x2="${W - padR}" y1="${y(0)}" y2="${y(0)}" class="ch-base"/><path d="${path}" class="ch-line"/>${dots}${hits}${xl}</svg>`;
+}
+
+function chartW() {
+  const el = document.getElementById('settingsSheet');
+  return Math.round(Math.min(800, Math.max(300, ((el && el.clientWidth) || 600) - 58)));
+}
+// Eksen üst sınırı: sayılarda 4'e bölünen tam sayı, dakikalarda saatin katı
+function axisMax(max, opts) {
+  if (opts.minutes) {
+    if (max <= 60) return Math.max(20, Math.ceil(max / 20) * 20);
+    return Math.ceil(max / 120) * 120;
+  }
+  if (opts.integer) return Math.max(4, Math.ceil(max / 4) * 4);
+  return niceMax(max);
+}
+const minAxis = v => v >= 60 ? `${+(v / 60).toFixed(1)} sa` : `${Math.round(v)} dk`;
+function niceMax(v) {
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p;
+  return 10 * p;
+}
+
+function chartCard(title, sub, svg) {
+  return `<div class="an-card"><div class="an-title">${title}</div>${sub ? `<div class="an-sub">${sub}</div>` : ''}<div class="chart-wrap">${svg}<div class="ch-tip" hidden></div></div></div>`;
+}
+
+function renderAnalysis() {
+  const now = new Date();
+  const startKey = trackStartKey();
+  const base = new Date(now.getFullYear(), now.getMonth() + (ui.anMonth || 0), 1);
+  const y = base.getFullYear(), m = base.getMonth();
+  const monthEnd = new Date(y, m + 1, 0);
+  const lastDay = monthEnd < now ? monthEnd : new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const r = lastDay >= base ? analyzeRange(base, lastDay, now, startKey) : analyzeRange(base, addDays(base, -1), now, startKey);
+  const total = r.done + r.missed;
+  const pct = total ? Math.round(r.done / total * 100) : null;
+  const ontimePct = r.done ? Math.round(r.ontime / r.done * 100) : null;
+
+  // Haftalık kaçırılan (ayın haftaları, Pazartesi başlangıçlı)
+  const weeks = [];
+  for (const d of r.days) {
+    const mon = keyOf(mondayOf(parseKey(d.key)));
+    let w = weeks.find(x => x.mon === mon);
+    if (!w) { w = { mon, from: d.key, to: d.key, missed: 0 }; weeks.push(w); }
+    w.to = d.key; w.missed += d.missed;
+  }
+  const wLabel = w => `${parseKey(w.from).getDate()}–${parseKey(w.to).getDate()}`;
+
+  // Son 6 ay
+  const months = [];
+  for (let k = 5; k >= 0; k--) {
+    const b = new Date(y, m - k, 1);
+    const e = new Date(b.getFullYear(), b.getMonth() + 1, 0);
+    const last = e < now ? e : new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const rr = last >= b ? analyzeRange(b, last, now, startKey) : null;
+    months.push({ label: MONTHS[b.getMonth()].slice(0, 3), full: `${MONTHS[b.getMonth()]} ${b.getFullYear()}`, missed: rr && (rr.done + rr.missed) ? rr.missed : null });
+  }
+
+  // Kayıtlar (bu ay, yeniden eskiye)
+  const rows = [];
+  for (const d of [...r.days].reverse()) {
+    for (let i = 4; i >= 0; i--) {
+      const s = prayerStatus(d.key, i, now, startKey);
+      if (s.st === 'untracked' || s.st === 'open') continue;
+      rows.push({ key: d.key, i, s });
+    }
+  }
+  const stText = s => ({
+    ontime: `Vaktinde · ${fmtMin(s.left)} kala`,
+    late: `Vakit çıktıktan ${fmtMin(s.lateBy)} sonra işaretlendi`,
+    unknown: 'Kılındı (saat kaydı yok)',
+    missed: '✕ Kaçırıldı',
+  })[s.st];
+  const hm = ms => { const d = new Date(ms); return hhmm(d.getHours() * 60 + d.getMinutes()); };
+
+  const perMissed = r.perPrayer.map(p => p.missed);
+  const perLeft = r.perPrayer.map(p => (p.leftN ? p.leftSum / p.leftN : null));
+  const dayLeft = r.days.map(d => (d.leftN ? d.leftSum / d.leftN : null));
+  const empty = !startKey || total === 0;
+
+  document.getElementById('settingsSheet').innerHTML = `
+    <div class="sheet-head">
+      <div><h2>📊 Detaylı analiz</h2><div class="muted">Namaz kayıtları · vakit penceresine göre</div></div>
+      <button class="icon-btn" data-act="back-settings" aria-label="Geri">‹</button>
+    </div>
+    <div class="period">
+      <button class="icon-btn" data-act="an-shift" data-d="-1" aria-label="Önceki ay">‹</button>
+      <span>${MONTHS[m]} ${y}</span>
+      <button class="icon-btn" data-act="an-shift" data-d="1" aria-label="Sonraki ay" ${ui.anMonth >= 0 ? 'disabled' : ''}>›</button>
+    </div>
+    ${empty ? `<div class="empty-note">Bu ay için kayıt yok. Analiz, ilk işaretlediğin günden${startKey ? ` (${parseKey(startKey).getDate()} ${MONTHS[parseKey(startKey).getMonth()]})` : ''} itibaren tutulur.</div>` : `
+    <div class="an-kpis">
+      <div class="stat"><b>${r.done}</b><span>kılınan</span></div>
+      <div class="stat"><b>${r.missed}</b><span>kaçırılan</span></div>
+      <div class="stat"><b>${pct === null ? '—' : '%' + pct}</b><span>kılma oranı</span></div>
+      <div class="stat"><b>${r.leftN ? fmtMin(r.leftSum / r.leftN) : '—'}</b><span>vakit çıkmasına ort. kalan</span></div>
+    </div>
+    <p class="hint" style="margin:8px 0 0">Vaktinde: ${r.ontime} · Vakit çıktıktan sonra işaretlenen: ${r.late} · Saat kaydı olmayan: ${r.unknown}${ontimePct === null ? '' : ` · Kılınanların %${ontimePct}'i vaktinde işaretlendi`}</p>
+    ${chartCard('Haftalık kaçırılan namaz', 'Pazartesi başlayan haftalar', barChartSVG(weeks.map(wLabel), weeks.map(w => w.missed), { title: 'Haftalık kaçırılan namaz', integer: true, fmt: v => `${v} namaz`, tipLabel: i => `${wLabel(weeks[i])} ${MONTHS[m]}` }))}
+    ${chartCard('Namaz başına kaçırılan', 'Bu ay', barChartSVG(PRAYERS.map(p => p.name), perMissed, { title: 'Namaz başına kaçırılan', integer: true, fmt: v => `${v} kez` }))}
+    ${chartCard('Vakit çıkmasına ortalama kaç dk kala kılındı', 'Namaz başına, yalnızca vaktinde işaretlenenler', barChartSVG(PRAYERS.map(p => p.name), perLeft, { title: 'Vakit çıkmasına ortalama kalan süre', minutes: true, fmt: fmtMin }))}
+    ${chartCard('Günlere göre ortalama kalan süre', 'O günün namazlarında vakit çıkmasına kalan ortalama dk', lineChartSVG(r.days.map(d => String(parseKey(d.key).getDate())), dayLeft, { title: 'Günlük ortalama kalan süre', minutes: true, fmt: fmtMin, labelEvery: r.days.length > 16 ? 5 : 2, tipLabel: i => `${parseKey(r.days[i].key).getDate()} ${MONTHS[m]}` }))}
+    `}
+    ${chartCard('Son 6 ay: kaçırılan namaz', 'Takip başlamadan önceki aylar boş görünür', barChartSVG(months.map(x => x.label), months.map(x => x.missed), { title: 'Son 6 ay kaçırılan', integer: true, fmt: v => `${v} namaz`, tipLabel: i => months[i].full }))}
+    ${empty ? '' : `<div class="an-card"><div class="an-title">Kayıtlar · ${MONTHS[m]}</div>
+      <div class="an-table-wrap"><table class="an-table">
+        <thead><tr><th>Gün</th><th>Namaz</th><th>Durum</th><th>Saat</th><th>Kaynak</th></tr></thead>
+        <tbody>${rows.slice(0, 200).map(({ key, i, s }) => `<tr class="st-${s.st}">
+          <td>${parseKey(key).getDate()} ${MONTHS[parseKey(key).getMonth()].slice(0, 3)}</td>
+          <td>${PRAYERS[i].name}</td>
+          <td>${stText(s)}</td>
+          <td>${s.at ? hm(s.at) : '—'}</td>
+          <td>${SRC_LABEL[s.src] || '—'}</td></tr>`).join('')}</tbody>
+      </table></div></div>`}
+    <p class="hint">“Vakit çıkması”: Sabah için güneş doğuşu, Öğle için İkindi ezanı, İkindi için Akşam ezanı, Akşam için Yatsı ezanı, Yatsı için İmsak. Süre, namazı işaretlediğin ana göre hesaplanır; sonradan işaretlenen namazlar “vakit çıktıktan sonra işaretlendi” sayılır. Bu özellikten önceki işaretlerin saati bilinmez.</p>`;
+}
+
+// Grafiklerde dokununca/üzerine gelince değer göster
+document.addEventListener('pointerover', e => showChartTip(e));
+document.addEventListener('click', e => showChartTip(e));
+function showChartTip(e) {
+  const hit = e.target.closest && e.target.closest('.ch-hit');
+  document.querySelectorAll('.ch-tip').forEach(t => { if (!hit || !t.parentNode.contains(hit)) t.hidden = true; });
+  if (!hit) return;
+  const wrap = hit.closest('.chart-wrap');
+  const tip = wrap.querySelector('.ch-tip');
+  tip.textContent = hit.dataset.tip;
+  tip.hidden = false;
+  const wr = wrap.getBoundingClientRect(), hr = hit.getBoundingClientRect();
+  const left = Math.min(Math.max(hr.left + hr.width / 2 - wr.left, 60), wr.width - 60);
+  tip.style.left = left + 'px';
 }
 
 /* ---------- Yedek al / geri yükle ---------- */
@@ -738,9 +1008,11 @@ function applyBackupText(txt) {
 function renderSheet() {
   const modal = document.getElementById('settingsModal');
   if (!ui.sheet) { modal.hidden = true; return; }
+  document.getElementById('settingsSheet').classList.toggle('wide', ui.sheet === 'analysis');
   if (ui.sheet === 'habits') renderHabits();
   else if (ui.sheet === 'backup') renderBackup();
   else if (ui.sheet === 'restore') renderRestore();
+  else if (ui.sheet === 'analysis') renderAnalysis();
   else renderSettings();
   modal.hidden = false;
 }
@@ -779,7 +1051,7 @@ const Native = (() => {
   const C = window.Capacitor;
   const isNative = !!(C && typeof C.isNativePlatform === 'function' && C.isNativePlatform());
   const P = isNative && C.Plugins ? C.Plugins : {};
-  return { isNative, LN: P.LocalNotifications || null, Bat: P.Battery || null, Widget: P.HomeWidget || null };
+  return { isNative, LN: P.LocalNotifications || null, Bat: P.Battery || null, Widget: P.HomeWidget || null, Rem: P.Reminders || null };
 })();
 const CHANNEL = 'hatirlatma';
 const TEST_IDS = [9998, 9999]; // test bildirimleri yeniden planlamada silinmesin
@@ -863,20 +1135,28 @@ function nativeSchedule() {
     const now = new Date();
     const base = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const list = [];
+    const rem = []; // düğmeli bildirimler: yerel hatırlatıcı ("Kıldım" uygulamayı açmaz)
     for (let d = 0; d < NATIVE_DAYS; d++) {
       for (const r of remindersFor(addDays(base, d), d, now)) {
+        if (r.action && Native.Rem) {
+          const x = r.extra || {};
+          rem.push({ id: r.id, at: r.at.getTime(), title: r.title, body: r.body, kind: x.kind, date: x.key,
+            i: x.kind === 'p' ? Number(x.id) : -1, hid: x.kind === 'h' ? x.id : '', label: x.label || '' });
+          continue;
+        }
         const n = { id: r.id, title: r.title, body: r.body, channelId: CHANNEL, schedule: { at: r.at, allowWhileIdle: true } };
         if (r.action) { n.actionTypeId = r.action; n.extra = r.extra; }
         list.push(n);
       }
     }
+    if (Native.Rem) await Native.Rem.schedule({ list: JSON.stringify(rem) });
     if (list.length) await LN.schedule({ notifications: list });
   }).catch(() => { /* izin yoksa sessizce geç */ }).then(refreshNativeStatus);
 }
 
 function markFromNotification(extra) {
   if (!extra || !extra.key) return;
-  setItem(extra.key, extra.kind, extra.id, true);
+  setItem(extra.key, extra.kind, extra.id, true, { src: 'bildirim' });
   save();
   renderAll();
   scheduleNotifications();
@@ -1061,6 +1341,13 @@ async function refreshNativeStatus() {
       const at = n.schedule && n.schedule.at ? new Date(n.schedule.at) : null;
       if (at && !isNaN(at) && (!best || at < best.at)) best = { at, title: n.title };
     }
+    if (Native.Rem) {
+      try {
+        const rs = await Native.Rem.status();
+        st.pending += rs.count || 0;
+        if (rs.nextAt && (!best || rs.nextAt < best.at.getTime())) best = { at: new Date(rs.nextAt), title: rs.nextTitle };
+      } catch (e) { /* yok say */ }
+    }
     st.next = best;
   } catch (e) { /* yok say */ }
   st.problems = (st.perm !== 'granted' ? 1 : 0) + (st.exact !== 'granted' && st.exact !== 'unknown' ? 1 : 0) + (st.battery === false ? 1 : 0);
@@ -1129,7 +1416,10 @@ function consumeWidget() {
   widgetConsuming = Native.Widget.consume().then(r => {
     const items = (r && r.items) || [];
     for (const it of items) {
-      if (it && it.date && it.i >= 0 && it.i <= 4) setItem(it.date, 'p', String(it.i), !!it.val);
+      if (!it || !it.date) continue;
+      const meta = { at: Number(it.at) || 0, src: it.src || 'widget' };
+      if ((it.kind || 'p') === 'p' && it.i >= 0 && it.i <= 4) setItem(it.date, 'p', String(it.i), !!it.val, meta);
+      else if (it.kind === 'h' && it.id) setItem(it.date, 'h', String(it.id), !!it.val, meta);
     }
     if (items.length) { save(); renderAll(); scheduleNotifications(); }
   }).catch(() => {}).then(() => { widgetConsuming = null; pushWidget(); });
@@ -1214,6 +1504,8 @@ document.addEventListener('click', e => {
     case 'test-notify': notify('Deneme', 'Bildirimler çalışıyor 🎉', 'test'); break;
     case 'export': exportData(); break;
     case 'open-backup': ui.sheet = 'backup'; renderSheet(); break;
+    case 'open-analysis': ui.sheet = 'analysis'; ui.anMonth = 0; renderSheet(); document.getElementById('settingsSheet').scrollTop = 0; break;
+    case 'an-shift': ui.anMonth = Math.min(0, (ui.anMonth || 0) + Number(el.dataset.d)); renderSheet(); break;
     case 'open-restore': ui.sheet = 'restore'; renderSheet(); break;
     case 'back-settings': ui.sheet = 'settings'; renderSheet(); break;
     case 'restore-apply': applyBackupText((document.getElementById('restoreText') || {}).value); break;

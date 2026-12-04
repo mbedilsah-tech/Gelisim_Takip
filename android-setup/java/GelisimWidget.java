@@ -92,8 +92,33 @@ public class GelisimWidget extends AppWidgetProvider {
             item.put("date", date);
             item.put("i", i);
             item.put("val", val);
+            item.put("at", System.currentTimeMillis());
+            item.put("src", "widget");
             pending.put(item);
             prefs.edit().putString("data", data.toString()).putString("pending", pending.toString()).apply();
+        } catch (Exception ignored) { }
+    }
+
+    /** Bildirimden gelen işareti uygulamaya aktarılmak üzere sıraya ekler. */
+    static void addPending(Context ctx, JSONObject item) {
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        try {
+            JSONArray pending = new JSONArray(prefs.getString("pending", "[]"));
+            pending.put(item);
+            prefs.edit().putString("pending", pending.toString()).apply();
+        } catch (Exception ignored) { }
+    }
+
+    /** Widget verisinde namazı kılındı yapar (widget hemen güncel görünsün). */
+    static void setDone(Context ctx, String date, int i) {
+        SharedPreferences prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        try {
+            JSONObject data = readData(ctx);
+            if (data == null) return;
+            JSONObject day = data.getJSONObject("days").optJSONObject(date);
+            if (day == null) return;
+            day.getJSONArray("p").put(i, 1);
+            prefs.edit().putString("data", data.toString()).apply();
         } catch (Exception ignored) { }
     }
 

@@ -11,10 +11,11 @@ Günlük 5 vakit namaz, opsiyonel günlük hedefler (spor vb.), kişisel program
 - **Canlı namaz vakti (sağ üst):** Sıradaki vakit ve geri sayım. Tıklayınca günün tüm vakitleri.
   - İnternet varsa [aladhan.com](https://aladhan.com) üzerinden **Diyanet hesaplama yöntemi** (method=13) ile alınır ve aylık önbelleğe yazılır.
   - İnternet yoksa aynı yöntemle cihazda hesaplanır (±1–2 dk).
-- **Bildirimler:** Her namaz için ayrı ayrı: ezandan önce “Ezana X dk kaldı” , “Namazı kıldın mı?” sorusu (o namazın ezanından X dk sonra, sonraki ezandan X dk önce ya da belirli bir saatte) ve kılınmadıysa vakit çıkmadan son hatırlatma (her biri açılıp kapatılabilir, süreler seçilebilir; telefonda “Kıldım ✅” düğmesiyle işaretlenir). Kılınan namaz için soru gelmez.
+- **Bildirimler:** Her namaz için ayrı ayrı: ezandan önce “Ezana X dk kaldı” , “Namazı kıldın mı?” sorusu (o namazın ezanından X dk sonra, sonraki ezandan X dk önce ya da belirli bir saatte) ve kılınmadıysa vakit çıkmadan son hatırlatma (her biri açılıp kapatılabilir, süreler seçilebilir; APK'da “Kıldım ✅” uygulamayı açmadan işaretler; telefonda “Kıldım ✅” düğmesiyle işaretlenir). Kılınan namaz için soru gelmez.
 - **Hedefler:** Haftalık (“Mülk suresini oku”) ve aylık (“Bir kitap bitir”) hedef listeleri.
 - **Özet:** Aylık tam gün sayısı, üst üste tam gün serisi, namaz yüzdesi, spor seti sayısı.
 - **Ana ekran widget'ları (APK):** 4×2, 4×1 (kompakt) ve 3×1 (mini); şehir, sıradaki vakit ve geri sayım, bugünün 5 vakti (dokununca işaretlenir), yıldızlar.
+- **Detaylı analiz:** Ayarlar → 📊 Detaylı analiz. Kılınan/kaçırılan, vakit çıkmasına kaç dk kala kılındığı, haftalık ve 6 aylık grafikler, kayıt listesi.
 - **Tema:** Ayarlar → Açık / Koyu / Sistem.
 - **Yedek:** Ayarlar → Yedek al (metin olarak kopyalanır) / Yedeği geri yükle (metni yapıştır ya da dosya seç).
 
