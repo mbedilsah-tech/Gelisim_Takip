@@ -611,12 +611,7 @@ function renderSettings() {
       <hr class="sep">
       ${Native.LN ? `<div><div class="sec-title" style="margin-top:0"><span>Bildirim durumu</span></div>${nativeStatusHTML()}</div><hr class="sep">` : ''}
       <div class="switch"><span>Namaz bildirimleri<br><span class="hint">Durum: ${perm}</span></span><input type="checkbox" id="setNotify" ${s.notify ? 'checked' : ''}></div>
-      <div class="pn-list">
-        ${PRAYERS.map((p, i) => pnCardHTML(i)).join('')}
-        ${pnCardHTML('all')}
-        <p class="hint" style="margin:0">Hepsi isteğe bağlı. “Kıldın mı?” bildirimindeki <b>Kıldım ✅</b> düğmesi o günü otomatik işaretler. Kıldığın namaz için soru ya da son hatırlatma gelmez.</p>
-      </div>
-      ${Native.Rem ? `<label>Son hatırlatma titreşimi
+      ${Native.Rem ? `<label class="vib-box">📳 Son hatırlatma titreşimi
         <span class="form-row" style="flex-wrap:nowrap">
           <select class="field" id="setLateVib" style="flex:1">
             ${[['normal', 'Normal'], ['long', 'Uzun (~3 sn)'], ['xlong', 'Çok uzun (~6 sn)']].map(([v, l]) => `<option value="${v}" ${(s.lateVib || 'long') === v ? 'selected' : ''}>${l}</option>`).join('')}
@@ -625,6 +620,11 @@ function renderSettings() {
         </span>
         <span class="hint">“Henüz kılmadın” bildirimi bu titreşimle gelir. Telefon sessizdeyse de titrer (titreşim kapalı değilse).</span>
       </label>` : ''}
+      <div class="pn-list">
+        ${PRAYERS.map((p, i) => pnCardHTML(i)).join('')}
+        ${pnCardHTML('all')}
+        <p class="hint" style="margin:0">Hepsi isteğe bağlı. “Kıldın mı?” bildirimindeki <b>Kıldım ✅</b> düğmesi o günü otomatik işaretler. Kıldığın namaz için soru ya da son hatırlatma gelmez.</p>
+      </div>
       <div class="switch"><span>Opsiyonel hedef hatırlatmaları<br><span class="hint">Saatleri “Opsiyonel hedefler”den ayarlanır</span></span><input type="checkbox" id="setHabitNotify" ${s.habitNotify ? 'checked' : ''}></div>
       <div class="form-row">
         <button class="pill-btn" data-act="open-habits">★ Opsiyonel hedefler</button>

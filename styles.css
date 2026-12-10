@@ -375,3 +375,5 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 4px 0; }
 .an-table td { padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .an-table tr.st-missed td:nth-child(3) { font-weight: 700; }
 .an-table tr.st-ontime td:nth-child(3) { color: var(--accent); }
+
+.vib-box { border: 1px solid var(--line); border-radius: 12px; padding: 10px; background: var(--soft); }
