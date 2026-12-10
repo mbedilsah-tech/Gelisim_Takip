@@ -27,6 +27,21 @@ public class ReminderPlugin extends Plugin {
         }
     }
 
+    /** Son hatırlatma titreşimini denemek için hemen bir bildirim gösterir. */
+    @PluginMethod
+    public void test(PluginCall call) {
+        try {
+            JSONObject r = new JSONObject();
+            r.put("title", "Son hatırlatma (deneme)");
+            r.put("body", "Vakit çıkmadan gelen son hatırlatma bu titreşimle gelecek.");
+            r.put("vib", call.getString("vib", "long"));
+            ReminderReceiver.show(getContext(), r, 9990);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject(e.getMessage());
+        }
+    }
+
     /** Kurulu hatırlatma sayısı ve sıradaki. */
     @PluginMethod
     public void status(PluginCall call) {

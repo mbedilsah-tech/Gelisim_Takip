@@ -27,6 +27,11 @@ public class ReminderReceiver extends BroadcastReceiver {
     static final String ACTION_FIRE = "com.mbedilsah.gelisimtakip.REMINDER_FIRE";
     static final String ACTION_DONE = "com.mbedilsah.gelisimtakip.REMINDER_DONE";
     static final String CHANNEL = "hatirlatma";
+    // Son hatırlatma için daha uzun titreşimli kanallar (Android'de titreşim kanala bağlıdır)
+    static final String CH_LONG = "son_hatirlatma_uzun";
+    static final String CH_XLONG = "son_hatirlatma_cok_uzun";
+    static final long[] VIB_LONG = {0, 700, 250, 700, 250, 1200};                    // ~3 sn
+    static final long[] VIB_XLONG = {0, 1000, 300, 1000, 300, 1000, 300, 2000};      // ~6 sn
     static final int NOTIF_BASE = 20000, ALARM_BASE = 40000, DONE_BASE = 60000;
 
     @Override
@@ -108,13 +113,32 @@ public class ReminderReceiver extends BroadcastReceiver {
 
     // ---------- Bildirim ----------
     static void ensureChannel(Context ctx) {
+        ensureChannel(ctx, CHANNEL, "Namaz ve hedef hatırlatmaları", "Ezan öncesi, kıldın mı ve opsiyonel hedef hatırlatmaları", null);
+    }
+
+    static void ensureChannel(Context ctx, String id, String name, String desc, long[] pattern) {
         if (Build.VERSION.SDK_INT < 26) return;
         NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (nm.getNotificationChannel(CHANNEL) != null) return;
-        NotificationChannel ch = new NotificationChannel(CHANNEL, "Namaz ve hedef hatırlatmaları", NotificationManager.IMPORTANCE_HIGH);
-        ch.setDescription("Ezan öncesi, kıldın mı ve opsiyonel hedef hatırlatmaları");
+        if (nm.getNotificationChannel(id) != null) return;
+        NotificationChannel ch = new NotificationChannel(id, name, NotificationManager.IMPORTANCE_HIGH);
+        ch.setDescription(desc);
         ch.enableVibration(true);
+        if (pattern != null) ch.setVibrationPattern(pattern);
         nm.createNotificationChannel(ch);
+    }
+
+    /** vib: '' | 'normal' | 'long' | 'xlong' → kanal ve titreşim deseni */
+    static String channelFor(Context ctx, String vib) {
+        if ("xlong".equals(vib)) {
+            ensureChannel(ctx, CH_XLONG, "Son hatırlatma (çok uzun titreşim)", "Vakit çıkmadan son hatırlatma", VIB_XLONG);
+            return CH_XLONG;
+        }
+        if ("long".equals(vib)) {
+            ensureChannel(ctx, CH_LONG, "Son hatırlatma (uzun titreşim)", "Vakit çıkmadan son hatırlatma", VIB_LONG);
+            return CH_LONG;
+        }
+        ensureChannel(ctx);
+        return CHANNEL;
     }
 
     static boolean alreadyDone(Context ctx, JSONObject r) {
@@ -142,13 +166,18 @@ public class ReminderReceiver extends BroadcastReceiver {
     static void fire(Context ctx, int id) {
         JSONObject r = find(readList(ctx), id);
         if (r == null || alreadyDone(ctx, r)) return;
-        ensureChannel(ctx);
+        show(ctx, r, id);
+    }
+
+    static void show(Context ctx, JSONObject r, int id) {
+        String vib = r.optString("vib", "");
+        String channel = channelFor(ctx, vib);
 
         Intent open = new Intent(ctx, MainActivity.class);
         open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         PendingIntent openPi = PendingIntent.getActivity(ctx, 1, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, CHANNEL)
+        NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, channel)
             .setSmallIcon(R.drawable.ic_stat_notify)
             .setColor(0xFF1F6B52)
             .setContentTitle(r.optString("title"))
@@ -158,6 +187,8 @@ public class ReminderReceiver extends BroadcastReceiver {
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setAutoCancel(true)
             .setContentIntent(openPi);
+        if ("xlong".equals(vib)) b.setVibrate(VIB_XLONG);        // Android 7 ve öncesi için
+        else if ("long".equals(vib)) b.setVibrate(VIB_LONG);
 
         String kind = r.optString("kind", "");
         if (!kind.isEmpty()) {

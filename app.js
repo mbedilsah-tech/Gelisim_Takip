@@ -85,6 +85,7 @@ function defaultState() {
       check: 15,      // vakitten kaç dk sonra "kıldın mı?" (0 = kapalı)
       habitNotify: true,
       theme: 'light', // 'light' | 'dark' | 'system'
+      lateVib: 'long', // son hatırlatma titreşimi: 'normal' | 'long' | 'xlong'
     },
   };
 }
@@ -615,6 +616,15 @@ function renderSettings() {
         ${pnCardHTML('all')}
         <p class="hint" style="margin:0">Hepsi isteğe bağlı. “Kıldın mı?” bildirimindeki <b>Kıldım ✅</b> düğmesi o günü otomatik işaretler. Kıldığın namaz için soru ya da son hatırlatma gelmez.</p>
       </div>
+      ${Native.Rem ? `<label>Son hatırlatma titreşimi
+        <span class="form-row" style="flex-wrap:nowrap">
+          <select class="field" id="setLateVib" style="flex:1">
+            ${[['normal', 'Normal'], ['long', 'Uzun (~3 sn)'], ['xlong', 'Çok uzun (~6 sn)']].map(([v, l]) => `<option value="${v}" ${(s.lateVib || 'long') === v ? 'selected' : ''}>${l}</option>`).join('')}
+          </select>
+          <button type="button" class="pill-btn" data-act="vib-test">📳 Dene</button>
+        </span>
+        <span class="hint">“Henüz kılmadın” bildirimi bu titreşimle gelir. Telefon sessizdeyse de titrer (titreşim kapalı değilse).</span>
+      </label>` : ''}
       <div class="switch"><span>Opsiyonel hedef hatırlatmaları<br><span class="hint">Saatleri “Opsiyonel hedefler”den ayarlanır</span></span><input type="checkbox" id="setHabitNotify" ${s.habitNotify ? 'checked' : ''}></div>
       <div class="form-row">
         <button class="pill-btn" data-act="open-habits">★ Opsiyonel hedefler</button>
@@ -1097,6 +1107,7 @@ function remindersFor(date, dayIndex, now) {
           at: late.at,
           title: `${p.name} namazını henüz kılmadın`,
           body: late.body,
+          vib: state.settings.lateVib || 'long',
           action: 'PRAYER_CHECK',
           extra: { key, kind: 'p', id: String(i), label: `${p.name} namazı` },
         });
@@ -1141,7 +1152,7 @@ function nativeSchedule() {
         if (r.action && Native.Rem) {
           const x = r.extra || {};
           rem.push({ id: r.id, at: r.at.getTime(), title: r.title, body: r.body, kind: x.kind, date: x.key,
-            i: x.kind === 'p' ? Number(x.id) : -1, hid: x.kind === 'h' ? x.id : '', label: x.label || '' });
+            i: x.kind === 'p' ? Number(x.id) : -1, hid: x.kind === 'h' ? x.id : '', label: x.label || '', vib: r.vib || '' });
           continue;
         }
         const n = { id: r.id, title: r.title, body: r.body, channelId: CHANNEL, schedule: { at: r.at, allowWhileIdle: true } };
@@ -1483,6 +1494,11 @@ document.addEventListener('click', e => {
     case 'geo': useLocation(); break;
     case 'exact': nativeExactCheck(true); break;
     case 'fix-perm': enableNotifications(); break;
+    case 'vib-test':
+      if (Native.Rem && Native.Rem.test) {
+        Native.Rem.test({ vib: state.settings.lateVib || 'long' }).then(() => toast('Deneme bildirimi gönderildi 📳')).catch(() => toast('Denenemedi — bildirim iznini kontrol et.'));
+      }
+      break;
     case 'theme': state.settings.theme = el.dataset.v; save(); applyTheme(); renderSheet(); pushWidget(); break;
     case 'check-update':
       if (typeof window.__checkUpdate !== 'function') { toast('Güncelleme yalnızca telefon uygulamasında.'); break; }
@@ -1569,6 +1585,7 @@ document.addEventListener('change', e => {
       if (t.checked) enableNotifications().then(() => { renderSheet(); scheduleNotifications(); });
       else scheduleNotifications();
       break;
+    case 'setLateVib': s.lateVib = t.value; save(); scheduleNotifications(); break;
     case 'setHabitNotify':
       s.habitNotify = t.checked; save();
       if (t.checked && (Native.LN || (typeof Notification !== 'undefined' && Notification.permission === 'default'))) enableNotifications();
