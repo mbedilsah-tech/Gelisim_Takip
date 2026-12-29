@@ -386,7 +386,8 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 4px 0; }
 main[hidden] { display: none !important; }
 
 /* ---------- Kaza namazı ---------- */
-.kaza-view { grid-template-columns: 1fr !important; max-width: 760px; }
+.kaza-view { grid-template-columns: minmax(0, 1fr) !important; max-width: 760px; }
+.kaza-view .an-table td:last-child { white-space: normal; }
 .kz-hero { display: grid; gap: 12px; }
 @media (min-width: 600px) { .kz-hero { grid-template-columns: auto 1fr; align-items: center; gap: 24px; } }
 .kz-total { font-size: 44px; font-weight: 800; letter-spacing: -1px; font-variant-numeric: tabular-nums; line-height: 1.1; }
@@ -407,3 +408,8 @@ main[hidden] { display: none !important; }
 .kz-date { display: grid; gap: 4px; font-size: 12px; font-weight: 600; color: var(--muted); flex: 1; min-width: 130px; }
 .kz-date .field { width: 100%; }
 .pill-btn:disabled { opacity: .45; }
+
+.kz-details { margin-top: 10px; }
+.kz-details summary { cursor: pointer; font-weight: 600; font-size: 14px; padding: 6px 0; }
+.kz-details .items { margin-top: 6px; max-height: 360px; overflow-y: auto; }
+.kz-details .pill-btn { padding: 4px 10px; font-size: 12px; }

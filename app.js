@@ -71,7 +71,9 @@ function defaultState() {
     days: {},                       // "2026-11-05": { p:[0,0,0,0,0], h:{habitId:1}, events:[], note:'' }
     habits: defaultHabits(),        // opsiyonel günlük hedefler (spor vb.) — eklenip çıkarılabilir
     goals: { week: {}, month: {} }, // "2026-W45": [{id,text,done}], "2026-11": [...]
-    kaza: { counts: { sabah: 0, ogle: 0, ikindi: 0, aksam: 0, yatsi: 0, vitir: 0 }, vitir: true, dailyGoal: 0, log: [], imported: {} },
+    // auto: takvimde kaçırılan namazlar kazaya kendiliğinden eklenir / kılındı işaretlenince düşer
+    // trackFrom: kaçırılanların hangi günden itibaren sayılacağı ('' = ilk işaretlenen gün)
+    kaza: { counts: { sabah: 0, ogle: 0, ikindi: 0, aksam: 0, yatsi: 0, vitir: 0 }, vitir: true, dailyGoal: 0, log: [], imported: {}, auto: true, trackFrom: '' },
     settings: {
       city: 'İstanbul', lat: 41.0082, lng: 28.9784,
       notify: false,  // namaz bildirimleri
@@ -1009,10 +1011,18 @@ function kazaAdd(map, src, extra) {
 }
 
 function kazaUndo() {
+  const last = state.kaza.log[state.kaza.log.length - 1];
+  if (!last) return;
+  if (last.src === 'takip' && state.kaza.auto) {
+    toast('Bu kayıt takvimden otomatik geldi. Değiştirmek için o namazı takvimde işaretle ya da otomatik eklemeyi kapat.');
+    return;
+  }
   const e = state.kaza.log.pop();
-  if (!e) return;
   const c = state.kaza.counts;
-  if (e.add) Object.entries(e.add).forEach(([k, n]) => { c[k] = Math.max(0, (c[k] || 0) - n); });
+  if (e.sub) {
+    Object.entries(e.sub).forEach(([k, n]) => { c[k] = (c[k] || 0) + n; });
+    (e.unimported || []).forEach(id => { state.kaza.imported[id] = 1; });
+  } else if (e.add) Object.entries(e.add).forEach(([k, n]) => { c[k] = Math.max(0, (c[k] || 0) - n); });
   else if (e.set !== undefined) c[e.k] = e.from;
   else c[e.k] = Math.max(0, (c[e.k] || 0) - e.d);
   if (e.imported) e.imported.forEach(id => { delete state.kaza.imported[id]; });
@@ -1020,10 +1030,12 @@ function kazaUndo() {
   toast('Son işlem geri alındı ↩️');
 }
 
+const kazaStartKey = () => state.kaza.trackFrom || trackStartKey();
+
 // Takipte kaçırılan ve henüz kazaya eklenmemiş namazlar
 function missedForKaza() {
   const now = new Date();
-  const startKey = trackStartKey();
+  const startKey = kazaStartKey();
   const out = { ids: [], map: {} };
   if (!startKey) return out;
   for (let d = parseKey(startKey); d <= now; d = addDays(d, 1)) {
@@ -1039,13 +1051,48 @@ function missedForKaza() {
   return out;
 }
 
+// Otomatik eşitleme: yeni kaçırılanları ekle; sonradan kılındı işaretlenen (ya da başlangıç
+// tarihinden önce kalan) namazları kazadan düşür. Değişiklik varsa true döner.
+function syncKaza() {
+  const kz = state.kaza;
+  if (!kz.auto) return false;
+  let changed = false;
+  const now = new Date();
+  const startKey = kazaStartKey();
+  // 1) Artık kaçırılmış sayılmayanlar
+  const sub = {}, gone = [];
+  for (const id of Object.keys(kz.imported)) {
+    const [key, idx] = id.split('|');
+    const i = Number(idx);
+    if (startKey && prayerStatus(key, i, now, startKey).st === 'missed') continue;
+    const k = KAZA_BY_PRAYER[i];
+    if ((kz.counts[k] || 0) > 0) { kz.counts[k]--; sub[k] = (sub[k] || 0) + 1; }
+    delete kz.imported[id];
+    gone.push(id);
+  }
+  if (gone.length) {
+    const n = Object.values(sub).reduce((a, b) => a + b, 0);
+    if (n) kazaLog({ sub, d: -n, src: 'takip', unimported: gone });
+    changed = true;
+  }
+  // 2) Yeni kaçırılanlar
+  const m = missedForKaza();
+  if (m.ids.length) {
+    kazaAdd(m.map, 'takip', { imported: m.ids });
+    m.ids.forEach(id => { kz.imported[id] = 1; });
+    changed = true;
+  }
+  if (changed) save();
+  return changed;
+}
+
 function kazaStats() {
   const log = state.kaza.log;
   const tk = todayKey();
   let today = 0, last30 = 0, first = null;
   const since = addDays(new Date(), -29).setHours(0, 0, 0, 0);
   for (const e of log) {
-    if (e.d !== -1) continue;
+    if (e.d !== -1 || !e.k) continue; // yalnızca "kıldım" kayıtları
     if (keyOf(new Date(e.at)) === tk) today++;
     if (e.at >= since) last30++;
     if (!first || e.at < first) first = e.at;
@@ -1073,12 +1120,32 @@ function renderKaza() {
   const goal = Number(kz.dailyGoal) || 0;
   const missed = missedForKaza();
   const missedN = missed.ids.length;
+  const impN = Object.keys(kz.imported).length;
+  const startKey = kazaStartKey();
+  // Takvimdeki kaçırılanlar: aylara göre ve liste (yeniden eskiye)
+  const allMissed = [];
+  if (startKey) {
+    const now = new Date();
+    for (let d = new Date(); keyOf(d) >= startKey; d = addDays(d, -1)) {
+      const key = keyOf(d);
+      for (let i = 4; i >= 0; i--) if (prayerStatus(key, i, now, startKey).st === 'missed') allMissed.push({ key, i });
+      if (allMissed.length > 5000) break;
+    }
+  }
+  const months = [];
+  for (const x of allMissed) {
+    const dd = parseKey(x.key), label = `${MONTHS[dd.getMonth()]} ${dd.getFullYear()}`;
+    let mm = months.find(z => z.label === label);
+    if (!mm) { mm = { label, n: 0, per: [0, 0, 0, 0, 0] }; months.push(mm); }
+    mm.n++; mm.per[x.i]++;
+  }
   const r = ui.kazaRange || { from: '', to: '' };
   const rangeDays = r.from && r.to && r.to >= r.from ? Math.round((parseKey(r.to) - parseKey(r.from)) / 864e5) + 1 : 0;
   const hm = ms => { const d = new Date(ms); return `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)} ${hhmm(d.getHours() * 60 + d.getMinutes())}`; };
   const logText = e => e.set !== undefined ? `${kazaName(e.k)} sayısı ${e.from} → ${e.to} olarak düzeltildi`
+    : e.sub ? `−${-e.d} takvimde kılındı işaretlendi, kazadan düşüldü: ${Object.entries(e.sub).map(([k, n]) => `${kazaName(k)} ${n}`).join(', ')}`
     : e.d < 0 ? `${kazaName(e.k)} kazası kılındı`
-    : e.add ? `+${e.d.toLocaleString('tr-TR')} borç eklendi${e.src === 'aralik' ? ' (tarih aralığı)' : e.src === 'takip' ? ' (takipte kaçırılan)' : ''}: ${Object.entries(e.add).map(([k, n]) => `${kazaName(k)} ${n}`).join(', ')}`
+    : e.add ? `+${e.d.toLocaleString('tr-TR')} borç eklendi${e.src === 'aralik' ? ' (tarih aralığı)' : e.src === 'takip' ? ' (takvimde kaçırılan)' : ''}: ${Object.entries(e.add).map(([k, n]) => `${kazaName(k)} ${n}`).join(', ')}`
     : `${kazaName(e.k)} +${e.d} borç eklendi`;
 
   el.innerHTML = `
@@ -1118,9 +1185,10 @@ function renderKaza() {
       <h3><span>Borç ekle</span></h3>
       <div class="kz-add">
         <div class="kz-add-box">
-          <div class="an-title">Takipte kaçırılan namazlar</div>
-          <div class="hint">${missedN ? `Kazaya eklenmemiş ${missedN} kaçırılan namaz var: ${Object.entries(missed.map).map(([k, n]) => `${kazaName(k)} ${n}`).join(', ')}` : 'Kazaya eklenmemiş kaçırılan namaz yok.'}</div>
-          ${missedN ? `<button class="pill-btn primary" data-act="kz-import" style="margin-top:8px">＋ ${missedN} namazı ekle</button>` : ''}
+          <div class="an-title">Takvimde kaçırılan namazlar</div>
+          ${kz.auto ? `<div class="hint">Otomatik ekleniyor. Takvimden ${impN} namaz şu an kaza borcunda.</div>`
+            : `<div class="hint">${missedN ? `Kazaya eklenmemiş ${missedN} kaçırılan namaz var: ${Object.entries(missed.map).map(([k, n]) => `${kazaName(k)} ${n}`).join(', ')}` : 'Kazaya eklenmemiş kaçırılan namaz yok.'}</div>
+          ${missedN ? `<button class="pill-btn primary" data-act="kz-import" style="margin-top:8px">＋ ${missedN} namazı ekle</button>` : ''}`}
         </div>
         <div class="kz-add-box">
           <div class="an-title">Tarih aralığından hesapla</div>
@@ -1138,6 +1206,24 @@ function renderKaza() {
       <label style="display:grid;gap:5px;margin-top:10px;font-size:13px;font-weight:600">Günlük hedef (kaç kaza)
         <input type="number" class="field" id="kzGoal" min="0" max="60" inputmode="numeric" value="${goal || ''}" placeholder="ör. 6 = günde bir günlük kaza">
       </label>
+    </section>
+
+    <section class="card">
+      <h3><span>Takvimden gelen geçmiş</span></h3>
+      <div class="switch"><span>Kaçırılanları otomatik kazaya ekle<br><span class="hint">Takvimde kılınmamış görünen namazlar borca eklenir; sonradan takvimde işaretlersen kazadan düşer.</span></span>
+        <input type="checkbox" id="kzAuto" ${kz.auto ? 'checked' : ''}></div>
+      <label class="kz-date" style="margin-top:10px;max-width:260px">Şu günden itibaren say
+        <input type="date" class="field" id="kzTrackFrom" value="${esc(startKey || '')}">
+      </label>
+      <div class="hint" style="margin-top:4px">${kz.trackFrom ? 'Senin seçtiğin gün.' : 'Varsayılan: takvimde ilk namaz işaretlediğin gün.'} Bu günden önceki boş günler sayılmaz.${kz.trackFrom ? ' <button class="link-btn" data-act="kz-track-reset">İlk işaretlenen güne dön</button>' : ''}</div>
+      ${months.length ? `<div class="an-table-wrap"><table class="an-table">
+        <thead><tr><th>Ay</th><th>Kaçırılan</th><th>Vakitler</th></tr></thead>
+        <tbody>${months.map(mm => `<tr><td>${mm.label}</td><td><b>${mm.n}</b></td><td>${PRAYERS.map((p, i) => mm.per[i] ? `${p.name} ${mm.per[i]}` : '').filter(Boolean).join(', ')}</td></tr>`).join('')}</tbody>
+      </table></div>
+      <details class="kz-details"><summary>Kaçırılan namazların listesi (${allMissed.length})</summary>
+        <ul class="items">${allMissed.slice(0, 120).map(x => `<li><span class="time">${parseKey(x.key).getDate()} ${MONTHS[parseKey(x.key).getMonth()].slice(0, 3)}</span><span class="txt">${PRAYERS[x.i].name}</span><button class="pill-btn" data-act="kz-mark-day" data-key="${x.key}">Takvimde aç</button></li>`).join('')}</ul>
+        ${allMissed.length > 120 ? '<div class="hint">İlk 120 gösteriliyor.</div>' : ''}
+      </details>` : '<div class="empty-note">Takvimde kaçırılmış görünen namaz yok.</div>'}
     </section>
 
     <section class="card">
@@ -1228,6 +1314,7 @@ function renderSheet() {
 }
 
 function renderAll() {
+  syncKaza();
   if (!widgetConsuming) pushWidget();
   renderHeader();
   renderCalendar();
@@ -1708,6 +1795,8 @@ document.addEventListener('click', e => {
       const inp = document.querySelector('[data-form="kz-set"] input'); if (inp) { inp.focus(); inp.select(); } }
       break;
     case 'kz-undo': kazaUndo(); break;
+    case 'kz-track-reset': state.kaza.trackFrom = ''; save(); syncKaza(); renderKaza(); break;
+    case 'kz-mark-day': ui.openDay = el.dataset.key; renderDayModal(); break;
     case 'kz-import': {
       const m = missedForKaza();
       if (!m.ids.length) break;
@@ -1818,6 +1907,13 @@ document.addEventListener('change', e => {
       break;
     case 'kzFrom': case 'kzTo':
       ui.kazaRange = { ...(ui.kazaRange || {}), [t.id === 'kzFrom' ? 'from' : 'to']: t.value }; renderKaza(); break;
+    case 'kzAuto':
+      state.kaza.auto = t.checked; save();
+      if (t.checked) { const before = kazaTotal(); syncKaza(); const n = kazaTotal() - before; if (n > 0) toast(`${n} kaçırılan namaz kazaya eklendi`); }
+      renderKaza(); break;
+    case 'kzTrackFrom':
+      if (t.value && t.value <= todayKey()) { state.kaza.trackFrom = t.value; save(); syncKaza(); renderKaza(); toast('Başlangıç günü güncellendi'); }
+      break;
     case 'kzVitir': state.kaza.vitir = t.checked; save(); renderKaza(); break;
     case 'kzGoal': state.kaza.dailyGoal = Math.max(0, Math.min(60, Number(t.value) || 0)); save(); renderKaza(); break;
     case 'setLateVib': s.lateVib = t.value; save(); scheduleNotifications(); break;
