@@ -377,3 +377,33 @@ hr.sep { border: none; border-top: 1px solid var(--line); margin: 4px 0; }
 .an-table tr.st-ontime td:nth-child(3) { color: var(--accent); }
 
 .vib-box { border: 1px solid var(--line); border-radius: 12px; padding: 10px; background: var(--soft); }
+
+/* ---------- Sekmeler ---------- */
+.tabbar { display: flex; gap: 4px; max-width: 1180px; margin: 12px auto 0; padding: 3px; background: var(--track); border-radius: 12px; width: calc(100% - 32px); }
+.tabbar button { flex: 1; border: none; background: transparent; padding: 8px 10px; border-radius: 9px; font-size: 14px; font-weight: 600; color: var(--muted); }
+.tabbar button.on { background: var(--card); color: var(--ink); box-shadow: var(--shadow); }
+@media (max-width: 420px) { .tabbar { width: calc(100% - 20px); margin-top: 10px; } }
+main[hidden] { display: none !important; }
+
+/* ---------- Kaza namazı ---------- */
+.kaza-view { grid-template-columns: 1fr !important; max-width: 760px; }
+.kz-hero { display: grid; gap: 12px; }
+@media (min-width: 600px) { .kz-hero { grid-template-columns: auto 1fr; align-items: center; gap: 24px; } }
+.kz-total { font-size: 44px; font-weight: 800; letter-spacing: -1px; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.kz-hero-side { display: grid; gap: 6px; font-size: 14px; }
+.kz-hero-side .progress { margin-top: 0; }
+.kz-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.kz-item { border: 1px solid var(--line); border-radius: 12px; padding: 10px; background: var(--soft); display: grid; gap: 6px; }
+.kz-name { font-weight: 800; font-size: 15px; display: flex; justify-content: space-between; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.kz-count { font-size: 28px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.kz-btns { display: flex; gap: 6px; }
+.kz-btns .pill-btn { flex: 1; }
+.kz-btns .icon-btn { width: 36px; height: 36px; font-size: 16px; }
+.kz-item .add-row { margin-top: 0; }
+.kz-item .add-row input { width: 100%; }
+.kz-add { display: grid; gap: 10px; }
+@media (min-width: 600px) { .kz-add { grid-template-columns: 1fr 1fr; } }
+.kz-add-box { border: 1px solid var(--line); border-radius: 12px; padding: 10px; background: var(--soft); }
+.kz-date { display: grid; gap: 4px; font-size: 12px; font-weight: 600; color: var(--muted); flex: 1; min-width: 130px; }
+.kz-date .field { width: 100%; }
+.pill-btn:disabled { opacity: .45; }

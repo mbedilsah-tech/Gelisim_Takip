@@ -15,6 +15,7 @@ Günlük 5 vakit namaz, opsiyonel günlük hedefler (spor vb.), kişisel program
 - **Hedefler:** Haftalık (“Mülk suresini oku”) ve aylık (“Bir kitap bitir”) hedef listeleri.
 - **Özet:** Aylık tam gün sayısı, üst üste tam gün serisi, namaz yüzdesi, spor seti sayısı.
 - **Ana ekran widget'ları (APK):** 4×2, 4×1 (kompakt) ve 3×1 (mini); şehir, sıradaki vakit ve geri sayım, bugünün 5 vakti (dokununca işaretlenir), yıldızlar.
+- **Kaza namazı (ayrı sekme):** her vakit için kalan kaza sayısı, “Kıldım” ile düşme, bir günlük kaza, borcu tarih aralığından ya da takipte kaçırılanlardan ekleme, günlük hedef ve tahmini bitiş, geri alınabilir kayıtlar. Vitir isteğe bağlı.
 - **Detaylı analiz:** Ayarlar → 📊 Detaylı analiz. Kılınan/kaçırılan, vakit çıkmasına kaç dk kala kılındığı, haftalık ve 6 aylık grafikler, kayıt listesi.
 - **Tema:** Ayarlar → Açık / Koyu / Sistem.
 - **Yedek:** Ayarlar → Yedek al (metin olarak kopyalanır) / Yedeği geri yükle (metni yapıştır ya da dosya seç).

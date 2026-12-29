@@ -71,6 +71,7 @@ function defaultState() {
     days: {},                       // "2026-11-05": { p:[0,0,0,0,0], h:{habitId:1}, events:[], note:'' }
     habits: defaultHabits(),        // opsiyonel günlük hedefler (spor vb.) — eklenip çıkarılabilir
     goals: { week: {}, month: {} }, // "2026-W45": [{id,text,done}], "2026-11": [...]
+    kaza: { counts: { sabah: 0, ogle: 0, ikindi: 0, aksam: 0, yatsi: 0, vitir: 0 }, vitir: true, dailyGoal: 0, log: [], imported: {} },
     settings: {
       city: 'İstanbul', lat: 41.0082, lng: 28.9784,
       notify: false,  // namaz bildirimleri
@@ -118,6 +119,9 @@ function loadState() {
   });
   // v5 → v6: kılınmadıysa son hatırlatma
   out.settings.pn.forEach(x => { if (!('late' in x)) x.late = 30; });
+  const kz = s.kaza || {};
+  out.kaza = { ...def.kaza, ...kz, counts: { ...def.kaza.counts, ...(kz.counts || {}) },
+    log: Array.isArray(kz.log) ? kz.log : [], imported: kz.imported || {} };
   delete out.settings.sportNotify; delete out.settings.sportTimes; delete out.settings.sportText; delete out.settings.before;
   for (const d of Object.values(out.days)) {
     if (!d.h) d.h = {};
@@ -140,6 +144,9 @@ const ui = {
   goalTab: 'week',
   weekOffset: 0,
   monthOffset: 0,
+  tab: 'takip', // 'takip' | 'kaza'
+  kazaEdit: null,
+  kazaRange: null,
 };
 
 /* ---------- Tarih yardımcıları ---------- */
@@ -957,6 +964,199 @@ function showChartTip(e) {
   tip.style.left = left + 'px';
 }
 
+/* ---------- Kaza namazı ----------
+   state.kaza.counts: her vakit için kalan kaza sayısı. "Kıldım" bir düşer; her işlem kayda geçer (geri alınabilir).
+   Borç; elle, tarih aralığından ya da takipte kaçırılan namazlardan eklenebilir. */
+const KAZA = [
+  { k: 'sabah', name: 'Sabah', rekat: '2 rekât farz' },
+  { k: 'ogle', name: 'Öğle', rekat: '4 rekât farz' },
+  { k: 'ikindi', name: 'İkindi', rekat: '4 rekât farz' },
+  { k: 'aksam', name: 'Akşam', rekat: '3 rekât farz' },
+  { k: 'yatsi', name: 'Yatsı', rekat: '4 rekât farz' },
+  { k: 'vitir', name: 'Vitir', rekat: '3 rekât vacip' },
+];
+const KAZA_BY_PRAYER = ['sabah', 'ogle', 'ikindi', 'aksam', 'yatsi'];
+const kazaKeys = () => KAZA.filter(x => x.k !== 'vitir' || state.kaza.vitir);
+const kazaName = k => (KAZA.find(x => x.k === k) || {}).name || k;
+const kazaTotal = () => kazaKeys().reduce((a, x) => a + (state.kaza.counts[x.k] || 0), 0);
+
+function kazaLog(entry) {
+  state.kaza.log.push({ at: Date.now(), ...entry });
+  if (state.kaza.log.length > 3000) state.kaza.log.splice(0, state.kaza.log.length - 3000);
+}
+
+function kazaDone(k, quiet) {
+  const c = state.kaza.counts;
+  if (!(c[k] > 0)) { if (!quiet) toast(`${kazaName(k)} için kaza borcu yok`); return false; }
+  c[k]--;
+  kazaLog({ k, d: -1 });
+  if (!quiet) toast(`${kazaName(k)} kazası kılındı ✅ · kalan ${c[k]}`);
+  return true;
+}
+
+// Toplu ekleme tek kayıt olur, tek "geri al" ile tamamı geri gelir
+function kazaAdd(map, src, extra) {
+  let total = 0;
+  const add = {};
+  for (const [k, n] of Object.entries(map)) {
+    if (!(n > 0)) continue;
+    state.kaza.counts[k] = (state.kaza.counts[k] || 0) + n;
+    add[k] = n;
+    total += n;
+  }
+  if (total) kazaLog({ add, d: total, src, ...(extra || {}) });
+  return total;
+}
+
+function kazaUndo() {
+  const e = state.kaza.log.pop();
+  if (!e) return;
+  const c = state.kaza.counts;
+  if (e.add) Object.entries(e.add).forEach(([k, n]) => { c[k] = Math.max(0, (c[k] || 0) - n); });
+  else if (e.set !== undefined) c[e.k] = e.from;
+  else c[e.k] = Math.max(0, (c[e.k] || 0) - e.d);
+  if (e.imported) e.imported.forEach(id => { delete state.kaza.imported[id]; });
+  save(); renderKaza();
+  toast('Son işlem geri alındı ↩️');
+}
+
+// Takipte kaçırılan ve henüz kazaya eklenmemiş namazlar
+function missedForKaza() {
+  const now = new Date();
+  const startKey = trackStartKey();
+  const out = { ids: [], map: {} };
+  if (!startKey) return out;
+  for (let d = parseKey(startKey); d <= now; d = addDays(d, 1)) {
+    const key = keyOf(d);
+    for (let i = 0; i < 5; i++) {
+      const id = `${key}|${i}`;
+      if (state.kaza.imported[id]) continue;
+      if (prayerStatus(key, i, now, startKey).st !== 'missed') continue;
+      out.ids.push(id);
+      out.map[KAZA_BY_PRAYER[i]] = (out.map[KAZA_BY_PRAYER[i]] || 0) + 1;
+    }
+  }
+  return out;
+}
+
+function kazaStats() {
+  const log = state.kaza.log;
+  const tk = todayKey();
+  let today = 0, last30 = 0, first = null;
+  const since = addDays(new Date(), -29).setHours(0, 0, 0, 0);
+  for (const e of log) {
+    if (e.d !== -1) continue;
+    if (keyOf(new Date(e.at)) === tk) today++;
+    if (e.at >= since) last30++;
+    if (!first || e.at < first) first = e.at;
+  }
+  const days = first ? Math.min(30, Math.max(1, Math.round((Date.now() - Math.max(first, since)) / 864e5) + 1)) : 0;
+  return { today, pace: days ? last30 / days : 0 };
+}
+
+function finishText(total, perDay) {
+  if (!total) return 'Borç kalmadı 🎉';
+  if (!(perDay > 0)) return '—';
+  const days = Math.ceil(total / perDay);
+  const d = addDays(new Date(), days);
+  const span = days >= 365 ? `${(days / 365).toFixed(1)} yıl` : days >= 60 ? `${Math.round(days / 30)} ay` : `${days} gün`;
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()} · ~${span}`;
+}
+
+function renderKaza() {
+  const el = document.getElementById('kazaView');
+  if (!el) return;
+  const kz = state.kaza;
+  const keys = kazaKeys();
+  const total = kazaTotal();
+  const st = kazaStats();
+  const goal = Number(kz.dailyGoal) || 0;
+  const missed = missedForKaza();
+  const missedN = missed.ids.length;
+  const r = ui.kazaRange || { from: '', to: '' };
+  const rangeDays = r.from && r.to && r.to >= r.from ? Math.round((parseKey(r.to) - parseKey(r.from)) / 864e5) + 1 : 0;
+  const hm = ms => { const d = new Date(ms); return `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)} ${hhmm(d.getHours() * 60 + d.getMinutes())}`; };
+  const logText = e => e.set !== undefined ? `${kazaName(e.k)} sayısı ${e.from} → ${e.to} olarak düzeltildi`
+    : e.d < 0 ? `${kazaName(e.k)} kazası kılındı`
+    : e.add ? `+${e.d.toLocaleString('tr-TR')} borç eklendi${e.src === 'aralik' ? ' (tarih aralığı)' : e.src === 'takip' ? ' (takipte kaçırılan)' : ''}: ${Object.entries(e.add).map(([k, n]) => `${kazaName(k)} ${n}`).join(', ')}`
+    : `${kazaName(e.k)} +${e.d} borç eklendi`;
+
+  el.innerHTML = `
+    <section class="card kz-hero">
+      <div>
+        <div class="muted">Toplam kalan kaza</div>
+        <div class="kz-total">${total.toLocaleString('tr-TR')}</div>
+      </div>
+      <div class="kz-hero-side">
+        <div><b>${st.today}</b>${goal ? ` / ${goal}` : ''} <span class="muted">bugün kılınan</span></div>
+        ${goal ? `<div class="progress ${st.today >= goal ? 'lvl-5' : ''}"><div style="width:${Math.min(100, st.today / goal * 100)}%"></div></div>` : ''}
+        <div class="muted">Bu tempoyla bitiş: <b>${finishText(total, st.pace)}</b>${st.pace ? ` <span class="hint">(son 30 gün: günde ${st.pace.toFixed(1)})</span>` : ''}</div>
+        ${goal ? `<div class="muted">Hedefle bitiş: <b>${finishText(total, goal)}</b></div>` : ''}
+      </div>
+    </section>
+
+    <section class="card">
+      <h3><span>Vakitler</span><button class="pill-btn primary" data-act="kz-day">Bir günlük kaza kıldım</button></h3>
+      <div class="kz-grid">
+        ${keys.map(x => `
+          <div class="kz-item">
+            <div class="kz-name">${x.name} <span class="hint">${x.rekat}</span></div>
+            <div class="kz-count">${(kz.counts[x.k] || 0).toLocaleString('tr-TR')}</div>
+            <div class="kz-btns">
+              <button class="pill-btn primary" data-act="kz-done" data-k="${x.k}" ${kz.counts[x.k] > 0 ? '' : 'disabled'}>✓ Kıldım</button>
+              <button class="icon-btn" data-act="kz-edit" data-k="${x.k}" title="Sayıyı düzelt" aria-label="${x.name} sayısını düzelt">✎</button>
+            </div>
+            ${ui.kazaEdit === x.k ? `<form class="add-row" data-form="kz-set" data-k="${x.k}">
+              <input type="number" name="n" min="0" inputmode="numeric" value="${kz.counts[x.k] || 0}" aria-label="Yeni sayı">
+              <button class="pill-btn primary" type="submit">Kaydet</button></form>` : ''}
+          </div>`).join('')}
+      </div>
+      <p class="hint" style="margin:8px 0 0">“Bir günlük kaza” her vakitten birer tane düşer. Yanlış basarsan aşağıdaki kayıtlardan geri alabilirsin.</p>
+    </section>
+
+    <section class="card">
+      <h3><span>Borç ekle</span></h3>
+      <div class="kz-add">
+        <div class="kz-add-box">
+          <div class="an-title">Takipte kaçırılan namazlar</div>
+          <div class="hint">${missedN ? `Kazaya eklenmemiş ${missedN} kaçırılan namaz var: ${Object.entries(missed.map).map(([k, n]) => `${kazaName(k)} ${n}`).join(', ')}` : 'Kazaya eklenmemiş kaçırılan namaz yok.'}</div>
+          ${missedN ? `<button class="pill-btn primary" data-act="kz-import" style="margin-top:8px">＋ ${missedN} namazı ekle</button>` : ''}
+        </div>
+        <div class="kz-add-box">
+          <div class="an-title">Tarih aralığından hesapla</div>
+          <div class="hint">Kılmadığın dönemi seç; o dönemin her günü için her vakte birer kaza eklenir${kz.vitir ? ' (vitir dahil)' : ''}.</div>
+          <div class="form-row" style="margin-top:8px">
+            <label class="kz-date">Başlangıç<input type="date" class="field" id="kzFrom" value="${esc(r.from)}"></label>
+            <label class="kz-date">Bitiş<input type="date" class="field" id="kzTo" value="${esc(r.to)}"></label>
+          </div>
+          ${rangeDays ? `<div class="hint" style="margin-top:6px">${rangeDays.toLocaleString('tr-TR')} gün → her vakte +${rangeDays.toLocaleString('tr-TR')}, toplam +${(rangeDays * keys.length).toLocaleString('tr-TR')}</div>
+            <button class="pill-btn primary" data-act="kz-range" style="margin-top:8px">＋ Ekle</button>` : ''}
+        </div>
+      </div>
+      <div class="switch" style="margin-top:12px"><span>Vitir namazını da takip et<br><span class="hint">Hanefî mezhebinde vitir vacip olduğu için kaza edilir</span></span>
+        <input type="checkbox" id="kzVitir" ${kz.vitir ? 'checked' : ''}></div>
+      <label style="display:grid;gap:5px;margin-top:10px;font-size:13px;font-weight:600">Günlük hedef (kaç kaza)
+        <input type="number" class="field" id="kzGoal" min="0" max="60" inputmode="numeric" value="${goal || ''}" placeholder="ör. 6 = günde bir günlük kaza">
+      </label>
+    </section>
+
+    <section class="card">
+      <h3><span>Kayıtlar</span>${kz.log.length ? '<button class="pill-btn" data-act="kz-undo">↩️ Son işlemi geri al</button>' : ''}</h3>
+      ${kz.log.length ? `<ul class="items">${kz.log.slice(-30).reverse().map(e => `
+        <li><span class="time">${hm(e.at)}</span><span class="txt">${logText(e)}</span></li>`).join('')}</ul>`
+        : '<div class="empty-note">Henüz kayıt yok. Önce borcunu ekle ya da sayıları ✎ ile gir.</div>'}
+    </section>`;
+}
+
+function renderTabs() {
+  const tab = ui.tab || 'takip';
+  document.querySelectorAll('#tabbar [data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  const main = document.querySelector('main.layout');
+  const kv = document.getElementById('kazaView');
+  if (main) main.hidden = tab !== 'takip';
+  if (kv) { kv.hidden = tab !== 'kaza'; if (tab === 'kaza') renderKaza(); }
+}
+
 /* ---------- Yedek al / geri yükle ---------- */
 function renderBackup() {
   const txt = JSON.stringify(state);
@@ -1034,6 +1234,7 @@ function renderAll() {
   renderToday();
   renderGoals();
   renderStats();
+  renderTabs();
   if (ui.openDay) renderDayModal();
 }
 
@@ -1494,6 +1695,36 @@ document.addEventListener('click', e => {
     case 'geo': useLocation(); break;
     case 'exact': nativeExactCheck(true); break;
     case 'fix-perm': enableNotifications(); break;
+    case 'tab':
+      ui.tab = el.dataset.tab; state.settings.tab = ui.tab; save(); renderTabs(); window.scrollTo(0, 0); break;
+    case 'kz-done': if (kazaDone(el.dataset.k)) { save(); renderKaza(); } break;
+    case 'kz-day': {
+      let n = 0;
+      for (const x of kazaKeys()) if (kazaDone(x.k, true)) n++;
+      if (n) { save(); renderKaza(); toast(`Bir günlük kaza: ${n} vakit düşüldü ✅`); } else toast('Düşülecek kaza borcu yok');
+      break;
+    }
+    case 'kz-edit': ui.kazaEdit = ui.kazaEdit === el.dataset.k ? null : el.dataset.k; renderKaza(); {
+      const inp = document.querySelector('[data-form="kz-set"] input'); if (inp) { inp.focus(); inp.select(); } }
+      break;
+    case 'kz-undo': kazaUndo(); break;
+    case 'kz-import': {
+      const m = missedForKaza();
+      if (!m.ids.length) break;
+      const n = kazaAdd(m.map, 'takip', { imported: m.ids });
+      m.ids.forEach(id => { state.kaza.imported[id] = 1; });
+      save(); renderKaza(); toast(`${n} kaçırılan namaz kazaya eklendi`);
+      break;
+    }
+    case 'kz-range': {
+      const r = ui.kazaRange || {};
+      if (!r.from || !r.to || r.to < r.from) break;
+      const days = Math.round((parseKey(r.to) - parseKey(r.from)) / 864e5) + 1;
+      const map = {}; kazaKeys().forEach(x => { map[x.k] = days; });
+      const n = kazaAdd(map, 'aralik');
+      ui.kazaRange = null; save(); renderKaza(); toast(`${days} gün için toplam ${n.toLocaleString('tr-TR')} kaza eklendi`);
+      break;
+    }
     case 'vib-test':
       if (Native.Rem && Native.Rem.test) {
         Native.Rem.test({ vib: state.settings.lateVib || 'long' }).then(() => toast('Deneme bildirimi gönderildi 📳')).catch(() => toast('Denenemedi — bildirim iznini kontrol et.'));
@@ -1585,6 +1816,10 @@ document.addEventListener('change', e => {
       if (t.checked) enableNotifications().then(() => { renderSheet(); scheduleNotifications(); });
       else scheduleNotifications();
       break;
+    case 'kzFrom': case 'kzTo':
+      ui.kazaRange = { ...(ui.kazaRange || {}), [t.id === 'kzFrom' ? 'from' : 'to']: t.value }; renderKaza(); break;
+    case 'kzVitir': state.kaza.vitir = t.checked; save(); renderKaza(); break;
+    case 'kzGoal': state.kaza.dailyGoal = Math.max(0, Math.min(60, Number(t.value) || 0)); save(); renderKaza(); break;
     case 'setLateVib': s.lateVib = t.value; save(); scheduleNotifications(); break;
     case 'setHabitNotify':
       s.habitNotify = t.checked; save();
@@ -1621,6 +1856,10 @@ document.addEventListener('submit', e => {
     save(); renderAll();
     const inp = document.querySelector('[data-form="event"] input[name=title]');
     if (inp) inp.focus();
+  } else if (f.dataset.form === 'kz-set') {
+    const k = f.dataset.k, to = Math.max(0, Math.floor(Number(f.n.value) || 0)), from = state.kaza.counts[k] || 0;
+    if (to !== from) { state.kaza.counts[k] = to; kazaLog({ k, set: true, from, to, d: to - from }); save(); toast(`${kazaName(k)}: ${to}`); }
+    ui.kazaEdit = null; renderKaza();
   } else if (f.dataset.form === 'habit') {
     addHabit(f.name.value, f.time.value);
     const inp = document.querySelector('[data-form="habit"] input[name=name]');
@@ -1710,6 +1949,7 @@ if (!Native.isNative && 'serviceWorker' in navigator && /^https?:$/.test(locatio
   navigator.serviceWorker.register('sw.js').then(reg => { swReg = reg; }).catch(() => { /* önizlemede SW yok */ });
 }
 
+ui.tab = state.settings.tab === 'kaza' ? 'kaza' : 'takip';
 initNativeActions();
 consumeWidget();
 window.__appBooted = true; // yükleyici: kod sorunsuz açıldı

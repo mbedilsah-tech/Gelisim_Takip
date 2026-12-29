@@ -37,6 +37,11 @@
 
   <div class="popover" id="timesPopover" hidden></div>
 
+  <nav class="tabbar" id="tabbar" aria-label="Bölümler">
+    <button class="on" data-act="tab" data-tab="takip">📅 Takip</button>
+    <button data-act="tab" data-tab="kaza">🕌 Kaza namazı</button>
+  </nav>
+
   <main class="layout">
     <section class="card cal-card">
       <div class="cal-head">
@@ -59,6 +64,8 @@
       <section class="card" id="statsCard"></section>
     </aside>
   </main>
+
+  <main class="layout kaza-view" id="kazaView" hidden></main>
 
   <div class="overlay" id="dayModal" hidden>
     <div class="sheet" role="dialog" aria-modal="true" id="daySheet"></div>
